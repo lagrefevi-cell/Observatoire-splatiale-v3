@@ -55,10 +55,12 @@ def send_telegram(message):
         timeout=20,
     )
 
-    response.raise_for_status()
+      data = response.json()
 
-    if not response.json().get("ok"):
-        raise RuntimeError("Telegram n'a pas accepté le message.")
+if not data.get("ok"):
+    raise RuntimeError(
+        f"Erreur Telegram {response.status_code} : {data.get('description')}"
+)
 
 
 def get_articles():
