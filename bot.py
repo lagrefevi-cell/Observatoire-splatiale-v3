@@ -1,7 +1,7 @@
 import os
 import json
-import re
 import html
+import re
 import requests
 import feedparser
 
@@ -9,19 +9,23 @@ TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 FEEDS = [
-    "https://www.jpl.nasa.gov/feeds/news/",
-    "https://cneos.jpl.nasa.gov/feed/news.xml",
-]
-
-KEYWORDS = [
-    "space", "astronomy", "universe", "galaxy", "galaxies",
-    "star", "stars", "supernova", "black hole", "nebula",
-    "exoplanet", "planet", "asteroid", "comet", "telescope",
-    "neutron star", "pulsar", "cosmos", "milky way",
-    "dark matter", "dark energy", "solar system"
+    "https://www.nasa.gov/feed/",
+    "https://www.esa.int/rssfeed/TopNews",
 ]
 
 SEEN_FILE = "seen.json"
+
+KEYWORDS = [
+    "astronomy", "space", "universe", "galaxy", "star",
+    "supernova", "black hole", "nebula", "exoplanet",
+    "planet", "asteroid", "comet", "telescope",
+    "neutron star", "pulsar", "cosmos", "milky way"
+]
+
+def clean_text(text):
+    text = re.sub(r"<[^>]+>", " ", text or "")
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def load_seen():
@@ -34,34 +38,7 @@ def load_seen():
 def save_seen(seen):
     with open(SEEN_FILE, "w", encoding="utf-8") as file:
         json.dump(sorted(seen), file, ensure_ascii=False, indent=2)
-
-
-def clean_text(text):
-    text = re.sub(r"<[^>]+>", " ", text or "")
-    text = html.unescape(text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def send_telegram(message):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-
-    response = requests.post(
-        url,
-        data={
-            "chat_id": CHAT_ID,
-            "text": message,
-            "disable_web_page_preview": False,
-        },
-        timeout=20,
-    )
-
-      data = response.json()
-
-if not data.get("ok"):
-    raise RuntimeError(
-        f"Erreur Telegram {response.status_code} : {data.get('description')}"
-)
-
+        
 
 def get_articles():
     articles = []
@@ -70,8 +47,8 @@ def get_articles():
         try:
             response = requests.get(
                 feed_url,
-                timeout=25,
-                headers={"User-Agent": "ObservatoireSpatial/1.0"}
+                timeout=20,
+                headers={"User-Agent": "Mozilla/5.0"}
             )
             response.raise_for_status()
 
@@ -91,26 +68,46 @@ def get_articles():
                     articles.append({
                         "id": article_id,
                         "title": title,
-                        "summary": summary[:600],
-                        "link": link,
+                        "summary": summary[:500],
+                        "link": link
                     })
 
         except Exception as error:
-            print(f"Erreur sur un flux RSS : {error}")
+            print(f"Flux indisponible : {feed_url} — {error}")
 
     return articles
 
+def send_telegram(message):
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+
+    response = requests.post(
+        url,
+        data={
+            "chat_id": CHAT_ID,
+            "text": message,
+            "disable_web_page_preview": False,
+        },
+        timeout=20,
+    )
+
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError(
+            f"Réponse Telegram invalide : HTTP {response.status_code}"
+        )
+
+    if not response.ok or not data.get("ok"):
+        raise RuntimeError(
+            f"Telegram refuse le message : HTTP {response.status_code} — "
+            f"{data.get('description', 'Erreur inconnue')}"
+        )
 
 def main():
     seen = load_seen()
     first_run = not os.path.exists(SEEN_FILE)
 
     articles = get_articles()
-
-    if not articles:
-        print("Aucune actualité trouvée.")
-        save_seen(seen)
-        return
 
     unique = {}
     for article in articles:
@@ -120,16 +117,12 @@ def main():
 
     if first_run:
         selected = articles[:3]
-        for article in articles:
-            seen.add(article["id"])
+        seen.update(article["id"] for article in articles)
     else:
         selected = [
             article for article in articles
             if article["id"] not in seen
         ][:5]
-
-        for article in selected:
-            seen.add(article["id"])
 
     for article in selected:
         message = (
